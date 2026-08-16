@@ -14,6 +14,7 @@ import {
   sanitizeSubreddit,
 } from './reddit.reader.js';
 import { RedditComment, RedditListing, RedditPost } from './reddit.types.js';
+import { matchGyms } from './matching.js';
 import { listGyms, requireGym, GYMS } from './registry.js';
 
 /**
@@ -421,12 +422,13 @@ export function registerTools(server: McpServer, client: RedditClient) {
             for (const post of extractPosts(listing)) {
               posts.push({
                 ...post,
-                gymsMentioned: GYMS.filter((gym) =>
-                  [gym.name, ...gym.aliases].some((alias) =>
-                    `${post.title} ${post.body}`
-                      .toLowerCase()
-                      .includes(alias.toLowerCase())
-                  )
+                // Uses the shared matcher, so this obeys the same word
+                // boundaries and ambiguous-alias context rule as mining does.
+                // A raw substring scan here reported "Pure" for every post
+                // containing "pure".
+                gymsMentioned: matchGyms(
+                  `${post.title} ${post.body}`,
+                  GYMS
                 ).map((gym) => gym.id),
               });
             }

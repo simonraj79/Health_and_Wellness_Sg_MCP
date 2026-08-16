@@ -4,6 +4,7 @@ import createStatelessServer from '../src/index.js';
 import { ageInMonths, detectPolarity, summarize, tagAspects } from '../src/analysis.js';
 import { findAliasHits, matchGyms, mentionsGym, searchQueriesFor } from '../src/matching.js';
 import { findGym, listGyms, requireGym, GYMS } from '../src/registry.js';
+import { sliceOnWordBoundary } from '../src/text.js';
 import { GymEntry, GymMention } from '../src/gyms.types.js';
 import { flattenComments } from '../src/reddit.reader.js';
 import type { RedditComment, RedditListing } from '../src/reddit.types.js';
@@ -259,6 +260,65 @@ const undeclared = GYMS.flatMap((g) =>
     .map((a) => `${g.id}:${a}`)
 );
 check('no undeclared short aliases', undeclared, []);
+
+
+// ---------------------------------------------------------------------------
+// Regressions for defects found in adversarial review
+// ---------------------------------------------------------------------------
+
+// 1. Negated contractions are the most common shape of a negative review.
+check('"don\'t recommend" is negative', detectPolarity("I don't recommend this place"), 'negative');
+check('"doesn\'t feel clean" is negative', detectPolarity("doesn't feel clean at all"), 'negative');
+check('"cannot recommend" is negative', detectPolarity('cannot recommend, they were rude'), 'negative');
+check("\"wouldn't say worth it\" is negative", detectPolarity("wouldn't say it is worth it"), 'negative');
+
+// 2. A negator must not be satisfied by a longer word that merely starts with it.
+check('"notes" is not the negator "not"', detectPolarity('he notes the place is clean'), 'positive');
+
+// 3. A fixed-width window must not cut through a word and leave a false stub.
+// Surrounding whitespace is harmless; what matters is that no partial word
+// ("nother", "can") survives at either edge to satisfy a bogus match.
+check('slice walks out of a word at the start', sliceOnWordBoundary('another clean gym', 3, 17), ' clean gym');
+check('slice walks out of a word at the end', sliceOnWordBoundary('the gym cannot', 0, 11), 'the gym ');
+
+// 4. Ambiguous aliases must be checked at EVERY occurrence, not just the first.
+const af = findGym('anytime-fitness')!;
+truthy(
+  'later in-context occurrence of an ambiguous alias still matches',
+  mentionsGym('AF is my go-to honestly. The AF gym at Tampines is packed though', af)
+);
+
+// 5. A brand cue must not tag the very brand it names as a closure risk.
+const trueFit = findGym('true-fitness')!;
+check(
+  'naming True Fitness does not flag True Fitness as a closure risk',
+  tagAspects('I signed up at True Fitness last month', trueFit).includes('operator_stability_closure'),
+  false
+);
+truthy(
+  'but a cautionary reference still tags closure risk for another gym',
+  tagAspects('remember california fitness? lost my money', af).includes('operator_stability_closure')
+);
+
+
+// 6. The free-text search path must use the same matcher as mining. Raw
+// substring matching attributed real businesses to threads that never named
+// them: "staff" contains both "af" and "ff".
+check(
+  'the word "staff" does not name Anytime Fitness or Fitness First',
+  matchGyms('Gym staff stole my stuff from the locker', GYMS).map((g) => g.id),
+  []
+);
+check(
+  '"cancel anytime" is not the gym Anytime Fitness',
+  matchGyms('Can I cancel anytime or am I stuck?', GYMS).map((g) => g.id),
+  []
+);
+check(
+  '"evolved" is not Evolve MMA',
+  matchGyms('My training has evolved a lot this year', GYMS).map((g) => g.id),
+  []
+);
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

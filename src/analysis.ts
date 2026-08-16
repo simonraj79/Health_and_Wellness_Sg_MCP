@@ -1,6 +1,12 @@
 import { ASPECTS } from './aspects.data.js';
-import { AspectKey, GymMention, Polarity } from './gyms.types.js';
-import { indexOfCue, matchesCue, normalizeText } from './text.js';
+import { AspectKey, GymEntry, GymMention, Polarity } from './gyms.types.js';
+import {
+  indexOfCue,
+  matchesCue,
+  matchesWord,
+  normalizeText,
+  sliceOnWordBoundary,
+} from './text.js';
 
 const POSITIVE_CUES = [
   'love it',
@@ -59,15 +65,48 @@ const NEGATIVE_CUES = [
   'stay away',
 ];
 
-/** Negators that flip a following cue, e.g. "not clean", "never worth it". */
-const NEGATORS = ['not', 'never', 'no', "isn't", "wasn't", "aren't", 'hardly'];
+/**
+ * Negators that flip a following cue, e.g. "not clean", "don't recommend".
+ *
+ * The contraction family matters more than it looks: "I don't recommend this
+ * place" is one of the most common shapes a negative gym review takes, and
+ * without these it scored as positive.
+ */
+const NEGATORS = [
+  'not',
+  'never',
+  'no',
+  'hardly',
+  "isn't",
+  "wasn't",
+  "aren't",
+  "don't",
+  "doesn't",
+  "didn't",
+  "can't",
+  'cannot',
+  "won't",
+  "wouldn't",
+  "couldn't",
+  "shouldn't",
+];
 
-/** How many characters before a cue we look for a negator. */
-const NEGATION_WINDOW = 18;
+/**
+ * How many characters before a cue we look for a negator.
+ *
+ * Wide enough to span the common hedged forms ("wouldn't say it is worth it"),
+ * deliberately not much wider: the further a negator sits from a cue, the more
+ * often it belongs to a different clause and flipping is wrong. Negation
+ * beyond this distance is missed, which is part of why polarity is labelled a
+ * triage heuristic rather than a rating.
+ */
+const NEGATION_WINDOW = 24;
 
 const isNegated = (haystack: string, index: number): boolean => {
-  const before = haystack.slice(Math.max(0, index - NEGATION_WINDOW), index);
-  return NEGATORS.some((negator) => matchesCue(before, negator));
+  const before = sliceOnWordBoundary(haystack, index - NEGATION_WINDOW, index);
+  // matchesWord, not matchesCue: cueRegex tolerates a trailing s/es/ed/ing,
+  // which would let the negator "not" match the word "notes".
+  return NEGATORS.some((negator) => matchesWord(before, negator));
 };
 
 /**
@@ -113,11 +152,30 @@ export function detectPolarity(body: string): Polarity {
   return 'unclear';
 }
 
-/** Which decision dimensions a comment actually speaks to. */
-export function tagAspects(body: string): AspectKey[] {
+/**
+ * Which decision dimensions a comment actually speaks to.
+ *
+ * `gym` matters for fairness, not just precision. The operator-stability cues
+ * include the names of chains people invoke as cautionary tales ("california
+ * fitness", "true fitness"). Without this guard, every comment that merely
+ * names one of those gyms gets tagged as a closure risk *for that gym* - which
+ * would have this server implying a trading business is failing. A brand cue
+ * never tags the brand it names; it still tags a comment about someone else.
+ */
+export function tagAspects(body: string, gym?: GymEntry): AspectKey[] {
   const haystack = normalizeText(body);
+  const ownTerms = gym
+    ? new Set(
+        [gym.name, ...gym.aliases, ...(gym.ambiguousAliases ?? [])].map(
+          (term) => normalizeText(term)
+        )
+      )
+    : new Set<string>();
+
   return ASPECTS.filter((aspect) =>
-    aspect.cues.some((cue) => matchesCue(haystack, cue))
+    aspect.cues.some(
+      (cue) => !ownTerms.has(normalizeText(cue)) && matchesCue(haystack, cue)
+    )
   ).map((aspect) => aspect.key);
 }
 

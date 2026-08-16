@@ -173,7 +173,7 @@ export async function mineGym(
           subreddit: comment.subreddit,
           postTitle: post.title,
           postId: post.id,
-          aspects: tagAspects(comment.body),
+          aspects: tagAspects(comment.body, gym),
           polarity: detectPolarity(comment.body),
           attribution: direct ? 'direct' : 'thread',
           alsoMentions,

@@ -1,5 +1,10 @@
 import { GymEntry } from './gyms.types.js';
-import { cueRegex, matchesCue, normalizeText } from './text.js';
+import {
+  allIndexesOfCue,
+  matchesCue,
+  normalizeText,
+  sliceOnWordBoundary,
+} from './text.js';
 
 /**
  * Words that establish a comment is talking about a gym at all.
@@ -50,8 +55,11 @@ const GYM_CONTEXT_CUES = [
 const CONTEXT_WINDOW = 140;
 
 function hasNearbyContext(haystack: string, index: number): boolean {
-  const window = haystack.slice(
-    Math.max(0, index - CONTEXT_WINDOW),
+  // Boundary-safe: a raw slice can end mid-word and leave a stub that matches
+  // a context cue it should not.
+  const window = sliceOnWordBoundary(
+    haystack,
+    index - CONTEXT_WINDOW,
     index + CONTEXT_WINDOW
   );
   return GYM_CONTEXT_CUES.some((cue) => matchesCue(window, cue));
@@ -93,13 +101,20 @@ export function findAliasHits(text: string, gym: GymEntry): AliasHit[] {
 
   for (const alias of candidates) {
     const needsContext = ambiguous.has(normalizeText(alias));
-    // A fresh regex per alias: cueRegex caches, and these are not global, so
-    // there is no lastIndex state to reset between calls.
-    const match = cueRegex(alias).exec(haystack);
-    if (!match) continue;
 
-    if (!needsContext || hasNearbyContext(haystack, match.index)) {
-      hits.push({ alias, ambiguous: needsContext });
+    if (!needsContext) {
+      if (matchesCue(haystack, alias)) {
+        hits.push({ alias, ambiguous: false });
+      }
+      continue;
+    }
+
+    // Check EVERY occurrence, not just the first. In "AF is my go-to. The AF
+    // gym at Tampines is packed", the first "AF" has no gym context and the
+    // second does; testing only the first would drop a real mention.
+    const occurrences = allIndexesOfCue(haystack, alias);
+    if (occurrences.some((index) => hasNearbyContext(haystack, index))) {
+      hits.push({ alias, ambiguous: true });
     }
   }
 
