@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    // LOAD-BEARING: must stay "bundler" (or node16/nodenext).
+    // @modelcontextprotocol/sdk v1.30 does `import type * as z3 from 'zod/v3'`
+    // and `zod/v4/core`. The legacy "node" resolver cannot follow `exports`
+    // subpath maps, so under it the SDK's schema types silently degrade and
+    // every single tool registration fails with
+    // "TS2589: Type instantiation is excessively deep and possibly infinite".
+    "moduleResolution": "bundler",
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist"]
+}
